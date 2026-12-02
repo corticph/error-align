@@ -13,18 +13,27 @@ from error_align.backtrace_graph import BacktraceGraph
 from error_align.beam_search import _cpp_path_to_py_path
 from error_align.beam_search import error_align_beam_search as python_error_align_beam_search
 from error_align.edit_distance import compute_error_align_distance_matrix, compute_levenshtein_distance_matrix
-from error_align.error_align import prepare_graph_metadata
+from error_align.error_align import get_rapidfuzz_match_indices, prepare_graph_metadata
 from error_align.graph_metadata import SubgraphMetadata
-from error_align.utils import Alignment, OpType, categorize_char, ensure_length_preservation
+from error_align.utils import (
+    Alignment,
+    OpType,
+    basic_normalizer,
+    categorize_char,
+    ensure_length_preservation,
+    is_consonant,
+    is_vowel,
+)
 
 
-def test_error_align() -> None:
+@pytest.mark.parametrize("word_level_method", ["rapidfuzz", "unambiguous"])
+def test_error_align(word_level_method: str) -> None:
     """Test error alignment for an example including all substitution types."""
 
     ref = "This is a substitution test deleted."
     hyp = "Inserted this is a contribution test."
 
-    alignments = error_align(ref, hyp)
+    alignments = error_align(ref, hyp, word_level_method=word_level_method)
     expected_ops = [
         OpType.INSERT,  # Inserted
         OpType.MATCH,  # This
@@ -37,6 +46,30 @@ def test_error_align() -> None:
 
     for op, alignment in zip(expected_ops, alignments, strict=True):
         assert alignment.op_type == op
+
+
+@pytest.mark.parametrize(
+    ("ref_norm", "hyp_norm", "expected"),
+    [
+        # Replace: equal lengths, only the differing token is excluded.
+        (["this", "is", "a", "test"], ["this", "is", "a", "pest"], [(0, 0), (1, 1), (2, 2)]),
+        # Insertion: hyp longer; "b" stays matched at (hyp=2, ref=1).
+        (["a", "b"], ["a", "x", "b"], [(0, 0), (2, 1)]),
+        # Deletion: ref longer; "c" stays matched at (hyp=1, ref=2).
+        (["a", "b", "c"], ["a", "c"], [(0, 0), (1, 2)]),
+    ],
+)
+def test_get_rapidfuzz_match_indices(ref_norm: list[str], hyp_norm: list[str], expected: list[tuple[int, int]]) -> None:
+    """Match indices are inferred as the complement of rapidfuzz edit ops, in (hyp_idx, ref_idx) order."""
+
+    assert get_rapidfuzz_match_indices(ref_norm, hyp_norm) == expected
+
+
+def test_error_align_unknown_word_level_method() -> None:
+    """An unknown word-level method raises a clear error."""
+
+    with pytest.raises(ValueError, match="Unknown word_level_method"):
+        error_align("a b c", "a x c", word_level_method="nonsense")
 
 
 def test_beam_search_cpp_vs_python() -> None:
@@ -303,3 +336,17 @@ def test_normalization_guardrails() -> None:
         raise AssertionError("Expected ValueError for length mismatch.")
     except ValueError:
         pass
+
+
+def test_is_vowel_and_is_consonant_with_empty_unidecode() -> None:
+    """Regression test: characters that unidecode to '' must return False instead of crashing."""
+    # U+0300 (combining grave accent) unidecodes to an empty string
+    assert is_vowel("\u0300") is False
+    assert is_consonant("\u0300") is False
+
+
+def test_basic_normalizer_dotted_capital_i() -> None:
+    """Regression test: U+0130 (İ) must not expand length when lowercased."""
+    result = basic_normalizer("İstanbul")
+    assert result == "istanbul"
+    assert len(result) == len("İstanbul")
