@@ -204,11 +204,40 @@ def test_backtrace_graph() -> None:
         assert isinstance(index, tuple)
 
 
-def test_distance_matrix_cpp_vs_python() -> None:
-    """Test that the C++ distance matrices match the pure-Python reference."""
+# Ref/hyp pairs shared by the C++ matrix tests: parity, indexing, and graph consumption.
+# Covers code-point strings, token lists, embedded token forms, all UTF-8 byte widths,
+# and degenerate shapes (empty sides, single tokens, prefixes, disjoint texts).
+CPP_MATRIX_PAIRS = [
+    pytest.param("kitten", "sitting", id="classic-levenshtein"),
+    pytest.param("This is a substitution test deleted.", "Inserted this is a contribution test.", id="sentence"),
+    pytest.param("<hello>", "<hallo>", id="embedded-tokens"),
+    pytest.param("abc", "", id="all-deletes"),
+    pytest.param("", "abc", id="all-inserts"),
+    pytest.param("", "", id="both-empty"),
+    pytest.param("a", "b", id="single-substitution"),
+    pytest.param("abcd", "wxyz", id="disjoint-same-length"),
+    pytest.param("abc", "abcdef", id="prefix"),
+    pytest.param("héllo wörld", "hello world", id="utf8-2byte"),
+    pytest.param("日本語のテスト", "日本語テスト", id="utf8-3byte"),
+    pytest.param("hi 🙂", "hi 🙃", id="utf8-4byte"),
+    pytest.param(["This", "is"], ["this", "be"], id="token-lists"),
+]
 
-    ref = "This is a substitution test deleted."
-    hyp = "Inserted this is a contribution test."
+# Sentence-level pairs for the BacktraceGraph consumption test; kept non-empty so the
+# graph-building path itself stays exercised (matrix-level degenerates live above).
+CPP_GRAPH_PAIRS = [
+    pytest.param("This is a substitution test deleted.", "Inserted this is a contribution test.", id="mixed-ops"),
+    pytest.param("the cat sat on the mat", "the cat sat on a mat", id="mostly-matches"),
+    pytest.param("one two three", "four five six", id="no-matches"),
+    pytest.param("same words same words", "same words same words", id="identical"),
+    pytest.param("héllo wörld wide", "hello world wide", id="utf8-2byte"),
+    pytest.param("hello world", "hello", id="pure-deletes"),
+]
+
+
+@pytest.mark.parametrize(("ref", "hyp"), CPP_MATRIX_PAIRS)
+def test_distance_matrix_cpp_vs_python(ref: str | list[str], hyp: str | list[str]) -> None:
+    """Test that the C++ distance matrices match the pure-Python reference."""
 
     for cpp_func, py_func in (
         (cpp_compute_levenshtein_distance_matrix, compute_levenshtein_distance_matrix),
@@ -223,11 +252,9 @@ def test_distance_matrix_cpp_vs_python() -> None:
         assert cpp_backtrace == py_backtrace
 
 
-def test_cpp_matrix_indexing() -> None:
+@pytest.mark.parametrize(("ref", "hyp"), CPP_MATRIX_PAIRS)
+def test_cpp_matrix_indexing(ref: str | list[str], hyp: str | list[str]) -> None:
     """Test that the C++ matrix objects support list-like nested indexing."""
-
-    ref = "<ab>"
-    hyp = "<ba>"
 
     matrix = cpp_compute_error_align_distance_matrix(ref, hyp, backtrace=True)
     assert len(matrix) == len(hyp) + 1
@@ -243,14 +270,13 @@ def test_cpp_matrix_indexing() -> None:
     rows = matrix.tolist()
     assert len(rows) == len(hyp) + 1
     assert all(isinstance(value, int) for row in rows for value in row)
-    assert rows[1][2] == matrix[1][2]
+    if len(matrix) > 1 and len(matrix[0]) > 2:
+        assert rows[1][2] == matrix[1][2]
 
 
-def test_backtrace_graph_with_cpp_matrix() -> None:
+@pytest.mark.parametrize(("ref", "hyp"), CPP_GRAPH_PAIRS)
+def test_backtrace_graph_with_cpp_matrix(ref: str, hyp: str) -> None:
     """Test that BacktraceGraph consumes the C++-resident backtrace matrix like a list of lists."""
-
-    ref = "This is a substitution test deleted."
-    hyp = "Inserted this is a contribution test."
 
     graph_metadata = prepare_graph_metadata(ref, hyp)
     ref_embedded = "".join(f"<{t}>" for t in graph_metadata.ref_norm)
