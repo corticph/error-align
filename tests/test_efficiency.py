@@ -92,7 +92,7 @@ def test_full_rewrite_allocations_stay_bounded():
     use. Correct code keeps them in C++ and stays far below the ceiling.
     """
     ref, hyp = _make_pair("rewrite")
-    assert _peak_python_allocations(ref, hyp) < 32 * 1024**2  # fixed code peaks at ~5 MB
+    assert _peak_python_allocations(ref, hyp) < 32 * 1024**2  # should peak at ~5 MB
 
 
 def test_repeated_tokens_allocations_stay_bounded():
@@ -104,7 +104,7 @@ def test_repeated_tokens_allocations_stay_bounded():
     the history copy-on-append and keeps only the best finished path.
     """
     ref, hyp = _make_pair("repeat3x")
-    assert _peak_python_allocations(ref, hyp) < 256 * 1024**2  # fixed code peaks at ~99 MB
+    assert _peak_python_allocations(ref, hyp) < 256 * 1024**2  # should peak at ~99 MB
 
 
 def test_unmatchable_garbage_allocations_stay_bounded():
@@ -114,4 +114,4 @@ def test_unmatchable_garbage_allocations_stay_bounded():
     span; it must not allocate more Python memory than the other shapes.
     """
     ref, hyp = _make_pair("garbage3x")
-    assert _peak_python_allocations(ref, hyp) < 64 * 1024**2  # fixed code peaks at ~9 MB
+    assert _peak_python_allocations(ref, hyp) < 64 * 1024**2  # should peak at ~9 MB
