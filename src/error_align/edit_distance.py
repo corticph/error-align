@@ -60,8 +60,11 @@ def compute_distance_matrix(
         dtype (type): The type to store scores (int, float, etc.).
 
     Returns:
-        list[list]: The score matrix.
-        list[list]: The backtrace matrix, if backtrace=True.
+        list[list]: The score matrix if backtrace is False, otherwise the backtrace matrix.
+
+    NOTE: The score matrix is only returned when backtrace is False. When a
+        backtrace is requested, only the backtrace matrix is returned; callers
+        that need both must call this function twice.
 
     """
     hyp_dim, ref_dim = len(hyp) + 1, len(ref) + 1
@@ -121,11 +124,13 @@ def compute_levenshtein_distance_matrix(ref: str | list[str], hyp: str | list[st
         backtrace (bool): Whether to compute the backtrace matrix.
 
     Returns:
-        np.ndarray: The score matrix.
-        np.ndarray: The backtrace matrix, if backtrace=True.
+        list[list]: The score matrix if backtrace is False, otherwise the backtrace matrix.
 
     """
-    return compute_distance_matrix(ref, hyp, _get_levenshtein_values, backtrace)
+    if backtrace:
+        _, backtrace_matrix = compute_distance_matrix(ref, hyp, _get_levenshtein_values, backtrace=True)
+        return backtrace_matrix
+    return compute_distance_matrix(ref, hyp, _get_levenshtein_values, backtrace=False)
 
 
 def compute_error_align_distance_matrix(ref: str | list[str], hyp: str | list[str], backtrace: bool = False):
@@ -137,8 +142,10 @@ def compute_error_align_distance_matrix(ref: str | list[str], hyp: str | list[st
         backtrace (bool): Whether to compute the backtrace matrix.
 
     Returns:
-        np.ndarray: The score matrix.
-        np.ndarray: The backtrace matrix, if backtrace=True.
+        list[list]: The score matrix if backtrace is False, otherwise the backtrace matrix.
 
     """
-    return compute_distance_matrix(ref, hyp, _get_error_align_values, backtrace)
+    if backtrace:
+        _, backtrace_matrix = compute_distance_matrix(ref, hyp, _get_error_align_values, backtrace=True)
+        return backtrace_matrix
+    return compute_distance_matrix(ref, hyp, _get_error_align_values, backtrace=False)

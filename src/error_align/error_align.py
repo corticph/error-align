@@ -120,7 +120,8 @@ def align_with_word_level_pass(
 ) -> list[Alignment]:
     """Perform a word-level alignment pass to identify unambiguous matches."""
     # Extract the word-level backtrace graph and identify unambiguous matches.
-    _, backtrace_matrix = compute_levenshtein_distance_matrix(
+    # NOTE: With backtrace=True, only the backtrace matrix is returned.
+    backtrace_matrix = compute_levenshtein_distance_matrix(
         graph_metadata.ref_norm,
         graph_metadata.hyp_norm,
         backtrace=True,

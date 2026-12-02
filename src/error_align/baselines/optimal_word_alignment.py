@@ -63,12 +63,12 @@ class OptimalWordAlign:
         self.end_index = (self._hyp_max_idx, self._ref_max_idx)
 
         # Extract backtrace graph.
-        _, B = compute_distance_matrix(
+        # NOTE: With backtrace=True, only the backtrace matrix is returned.
+        B = compute_distance_matrix(
             self._ref,
             self._hyp,
             _get_optimal_word_alignment_values,
             backtrace=True,
-            dtype=float,
         )
         self._backtrace_graph = BacktraceGraph(B)
 

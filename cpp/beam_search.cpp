@@ -7,6 +7,8 @@
 #include <unordered_set>
 #include <string>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <codecvt>
 #include <locale>
 
@@ -99,6 +101,9 @@ static inline bool in_unambiguous(const SrcView* s, int hyp, int ref) {
 
 
 // ---------- Path (C++ analog) ----------
+
+using EndIndex = std::tuple<int, int, double>;
+
 struct Path {
     const SrcView* src;  // non-owning
     int ref_idx = -1;
@@ -108,7 +113,11 @@ struct Path {
     double closed_cost = 0.0;
     double open_cost = 0.0;
     bool at_unambiguous_match_node = false;
-    std::vector<std::tuple<int,int,double>> end_indices;
+    // NOTE: Shared, immutable segment history with copy-on-append, like the
+    // Python Path, which shares the end_indices tuple between parent and
+    // child and builds a new tuple only when a segment ends. This avoids
+    // deep-copying the full history on every expansion.
+    std::shared_ptr<const std::vector<EndIndex>> end_indices;
     std::uint64_t sort_id = 0;
 
     inline bool at_end() const {
@@ -178,12 +187,20 @@ static inline void reset_segment_variables(Path& p, int hyp_idx, int ref_idx) {
     p.open_cost = 0.0;
 }
 
+// Append to end_indices with copy-on-write semantics: the parent's vector is
+// never mutated, matching the Python tuple-carry-forward behavior.
+static inline void append_end_index(Path& p, int hyp_idx, int ref_idx) {
+    auto next = std::make_shared<std::vector<EndIndex>>(*p.end_indices);
+    next->emplace_back(hyp_idx, ref_idx, p.open_cost);
+    p.end_indices = std::move(next);
+}
+
 static inline void end_insertion_segment(Path& p, int hyp_idx, int ref_idx) {
     // hyp slice = [last_hyp_idx+1, hyp_idx+1)
     bool hyp_slice_ok = has_valid_slice_any_nonneg_psum(p.src->hyp_nonneg_psum, p.last_hyp_idx + 1, hyp_idx + 1);
     bool ref_is_empty = (ref_idx == p.last_ref_idx);
     if (hyp_slice_ok && ref_is_empty) {
-        p.end_indices.emplace_back(hyp_idx, ref_idx, p.open_cost);
+        append_end_index(p, hyp_idx, ref_idx);
         reset_segment_variables(p, hyp_idx, ref_idx);
     }
 }
@@ -199,7 +216,7 @@ static inline bool end_segment(Path& p) {
     // hyp side:
     bool hyp_is_empty = (p.hyp_idx == p.last_hyp_idx);
     if (hyp_is_empty) {
-        p.end_indices.emplace_back(p.hyp_idx, p.ref_idx, p.open_cost);
+        append_end_index(p, p.hyp_idx, p.ref_idx);
     } else {
         bool hyp_slice_ok = has_valid_slice_any_nonneg_psum(p.src->hyp_nonneg_psum, p.last_hyp_idx + 1, p.hyp_idx + 1);
         if (!hyp_slice_ok) {
@@ -208,7 +225,7 @@ static inline bool end_segment(Path& p) {
         bool is_match_segment = (p.open_cost == 0.0);
         p.at_unambiguous_match_node =
             is_match_segment && in_unambiguous(p.src, p.hyp_idx, p.ref_idx);
-        p.end_indices.emplace_back(p.hyp_idx, p.ref_idx, p.open_cost);
+        append_end_index(p, p.hyp_idx, p.ref_idx);
     }
 
     reset_segment_variables(p, p.hyp_idx, p.ref_idx);
@@ -222,11 +239,10 @@ uint64_t update_hash(uint64_t h, uint64_t t) {
 }
 
 static inline Path transition_to_child_node(const Path& parent, int ref_step, int hyp_step) {
-    Path child = parent; // shallow copy (we’ll adjust fields)
+    Path child = parent; // shallow copy (end_indices is shared, copy-on-append)
     child.ref_idx = parent.ref_idx + ref_step;
     child.hyp_idx = parent.hyp_idx + hyp_step;
     child.at_unambiguous_match_node = false;
-    // end_indices is copied (like Python’s tuple carry-forward)
     int transition_value = ref_step * 2 + hyp_step;
     child.sort_id = update_hash(parent.sort_id, transition_value);
     return child;
@@ -343,7 +359,7 @@ static py::object to_python_path_like(const Path& p) {
 
     // end_indices as tuple of (hyp_idx, ref_idx, open_cost)
     py::list triples;
-    for (const auto& t : p.end_indices) {
+    for (const auto& t : *p.end_indices) {
         triples.append(py::make_tuple(std::get<0>(t), std::get<1>(t), std::get<2>(t)));
     }
     d["end_indices"] = py::tuple(triples);
@@ -354,12 +370,26 @@ static py::object to_python_path_like(const Path& p) {
 }
 
 // ----------------- Main function -----------------
+
+// Strict ordering of finished paths by (cost, sort_id). Replacement under
+// this ordering keeps the first-seen path among exact ties, matching the
+// stable sort of the Python implementation.
+static inline bool ended_less(const Path& a, const Path& b) {
+    const double ac = a.cost();
+    const double bc = b.cost();
+    if (ac < bc) return true;
+    if (bc < ac) return false;
+    return a.sort_id < b.sort_id;
+}
+
 static py::object error_align_beam_search_cpp(py::object src_obj, int beam_size) {
     // View over SubgraphMetadata (already initialized on Python side)
     SrcView src = make_src_view(src_obj);
 
     // Initialize beam with root path
-    Path start; start.src = &src;
+    Path start;
+    start.src = &src;
+    start.end_indices = std::make_shared<const std::vector<EndIndex>>();
     std::vector<Path> beam;
     beam.reserve(128);
     beam.push_back(start);
@@ -367,8 +397,11 @@ static py::object error_align_beam_search_cpp(py::object src_obj, int beam_size)
     // Prune map: prune_id -> best cost seen so far
     std::unordered_map<std::size_t, double> prune_map;
     prune_map.reserve(4096);
-    std::vector<Path> ended;
-    ended.reserve(128);
+
+    // NOTE: Only the best finished path can win the final selection, so only
+    // the best finished path is kept. Accumulating every finished path is
+    // pure memory overhead on repetition-style content.
+    std::optional<Path> ended;
 
     while (!beam.empty()) {
         std::unordered_map<std::size_t, Path> new_beam;
@@ -376,7 +409,8 @@ static py::object error_align_beam_search_cpp(py::object src_obj, int beam_size)
 
         for (const Path& path : beam) {
             if (path.at_end()) {
-                ended.push_back(path);
+                if (!ended || ended_less(path, *ended))
+                    ended = path;
                 continue;
             }
             for (auto& new_path : expand_paths(path)) {
@@ -428,23 +462,10 @@ static py::object error_align_beam_search_cpp(py::object src_obj, int beam_size)
         }
     }
 
-    if (ended.empty()) {
+    if (!ended) {
         return py::list(); // same as Python: return []
     }
-    std::sort(ended.begin(), ended.end(),
-        [](const Path& a, const Path& b) {
-
-            double ac = a.cost();
-            double bc = b.cost();
-
-            if (ac < bc) return true;
-            if (bc < ac) return false;
-
-            // Tie → use deterministic hash tiebreaker
-            return a.sort_id < b.sort_id;
-        }
-    );
-    return to_python_path_like(ended.front());
+    return to_python_path_like(*ended);
 }
 
 // ----------------- Wrapper to expose expand_paths -----------------
@@ -463,7 +484,8 @@ static py::list expand_paths_wrapper(py::object py_path_obj) {
     p.closed_cost = py::cast<double>(py_path_obj.attr("closed_cost"));
     p.open_cost = py::cast<double>(py_path_obj.attr("open_cost"));
     p.at_unambiguous_match_node = py::cast<bool>(py_path_obj.attr("at_unambiguous_match_node"));
-    p.end_indices = py::cast<std::vector<std::tuple<int,int,double>>>(py_path_obj.attr("end_indices"));
+    p.end_indices = std::make_shared<const std::vector<EndIndex>>(
+        py::cast<std::vector<EndIndex>>(py_path_obj.attr("end_indices")));
     p.sort_id = py::cast<std::uint64_t>(py_path_obj.attr("sort_id"));
 
 

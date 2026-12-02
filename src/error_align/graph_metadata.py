@@ -85,7 +85,9 @@ class SubgraphMetadata:
         self.hyp_idx_map = _create_index_map(self.hyp_token_matches)
 
         # First pass: Compute backtrace graph.
-        _, backtrace_matrix = compute_error_align_distance_matrix(self.ref, self.hyp, backtrace=True)
+        # NOTE: With backtrace=True, only the backtrace matrix is returned; it
+        # stays C++-resident (or a list of lists in the pure-Python fallback).
+        backtrace_matrix = compute_error_align_distance_matrix(self.ref, self.hyp, backtrace=True)
         backtrace_graph = BacktraceGraph(backtrace_matrix)
         # NOTE: Used for backtrace deviation penalty during beam search.
         self.backtrace_node_set = backtrace_graph.get_node_set()
