@@ -1,7 +1,4 @@
 import pytest
-from typeguard import suppress_type_checks
-
-from error_align import error_align
 from error_align._cpp_beam_search import error_align_beam_search as cpp_error_align_beam_search
 from error_align._cpp_edit_distance import (
     compute_error_align_distance_matrix as cpp_compute_error_align_distance_matrix,
@@ -9,6 +6,9 @@ from error_align._cpp_edit_distance import (
 from error_align._cpp_edit_distance import (
     compute_levenshtein_distance_matrix as cpp_compute_levenshtein_distance_matrix,
 )
+from typeguard import suppress_type_checks
+
+from error_align import error_align
 from error_align.backtrace_graph import BacktraceGraph
 from error_align.beam_search import _cpp_path_to_py_path
 from error_align.beam_search import error_align_beam_search as python_error_align_beam_search
