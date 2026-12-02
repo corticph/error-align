@@ -1,7 +1,14 @@
-from error_align._cpp_beam_search import error_align_beam_search as cpp_error_align_beam_search
+import pytest
 from typeguard import suppress_type_checks
 
 from error_align import error_align
+from error_align._cpp_beam_search import error_align_beam_search as cpp_error_align_beam_search
+from error_align._cpp_edit_distance import (
+    compute_error_align_distance_matrix as cpp_compute_error_align_distance_matrix,
+)
+from error_align._cpp_edit_distance import (
+    compute_levenshtein_distance_matrix as cpp_compute_levenshtein_distance_matrix,
+)
 from error_align.backtrace_graph import BacktraceGraph
 from error_align.beam_search import _cpp_path_to_py_path
 from error_align.beam_search import error_align_beam_search as python_error_align_beam_search
@@ -150,7 +157,7 @@ def test_backtrace_graph() -> None:
         ref_norm=graph_metadata.ref_norm,
         hyp_norm=graph_metadata.hyp_norm,
     )
-    _, backtrace_matrix = compute_error_align_distance_matrix(
+    backtrace_matrix = compute_error_align_distance_matrix(
         subgraph_metadata.ref,
         subgraph_metadata.hyp,
         backtrace=True,
@@ -162,6 +169,70 @@ def test_backtrace_graph() -> None:
     assert isinstance(graph.get_path(sample=True), list)
     for index in graph._iter_topological_order():
         assert isinstance(index, tuple)
+
+
+def test_distance_matrix_cpp_vs_python() -> None:
+    """Test that the C++ distance matrices match the pure-Python reference."""
+
+    ref = "This is a substitution test deleted."
+    hyp = "Inserted this is a contribution test."
+
+    for cpp_func, py_func in (
+        (cpp_compute_levenshtein_distance_matrix, compute_levenshtein_distance_matrix),
+        (cpp_compute_error_align_distance_matrix, compute_error_align_distance_matrix),
+    ):
+        cpp_score = cpp_func(ref, hyp, backtrace=False).tolist()
+        py_score = py_func(ref, hyp, backtrace=False)
+        assert cpp_score == py_score
+
+        cpp_backtrace = cpp_func(ref, hyp, backtrace=True).tolist()
+        py_backtrace = py_func(ref, hyp, backtrace=True)
+        assert cpp_backtrace == py_backtrace
+
+
+def test_cpp_matrix_indexing() -> None:
+    """Test that the C++ matrix objects support list-like nested indexing."""
+
+    ref = "<ab>"
+    hyp = "<ba>"
+
+    matrix = cpp_compute_error_align_distance_matrix(ref, hyp, backtrace=True)
+    assert len(matrix) == len(hyp) + 1
+    assert len(matrix[0]) == len(ref) + 1
+    assert isinstance(matrix[0][0], int)
+    assert matrix[-1][-1] == matrix[len(matrix) - 1][len(matrix[0]) - 1]
+
+    with pytest.raises(IndexError):
+        _ = matrix[len(matrix)]
+    with pytest.raises(IndexError):
+        _ = matrix[0][len(matrix[0])]
+
+    rows = matrix.tolist()
+    assert len(rows) == len(hyp) + 1
+    assert all(isinstance(value, int) for row in rows for value in row)
+    assert rows[1][2] == matrix[1][2]
+
+
+def test_backtrace_graph_with_cpp_matrix() -> None:
+    """Test that BacktraceGraph consumes the C++-resident backtrace matrix like a list of lists."""
+
+    ref = "This is a substitution test deleted."
+    hyp = "Inserted this is a contribution test."
+
+    graph_metadata = prepare_graph_metadata(ref, hyp)
+    ref_embedded = "".join(f"<{t}>" for t in graph_metadata.ref_norm)
+    hyp_embedded = "".join(f"<{t}>" for t in graph_metadata.hyp_norm)
+
+    cpp_matrix = cpp_compute_error_align_distance_matrix(ref_embedded, hyp_embedded, backtrace=True)
+    py_matrix = compute_error_align_distance_matrix(ref_embedded, hyp_embedded, backtrace=True)
+
+    cpp_graph = BacktraceGraph(cpp_matrix)
+    py_graph = BacktraceGraph(py_matrix)
+
+    assert cpp_graph.get_node_set() == py_graph.get_node_set()
+    assert cpp_graph.get_unambiguous_token_span_matches(ref_embedded) == py_graph.get_unambiguous_token_span_matches(
+        ref_embedded
+    )
 
 
 def test_levenshtein_distance_matrix() -> None:
