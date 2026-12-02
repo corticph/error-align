@@ -232,7 +232,8 @@ def compare_labels(summaries: list[dict], out_dir: str, label: str, compare_dir:
             with open(recorded_path) as f:
                 recorded = json.load(f)
         except FileNotFoundError:
-            print(f"[compare] {case}: no recorded ops at {recorded_path}, skipping")
+            print(f"[compare] {case}: no recorded ops at {recorded_path}, marking comparison as failed")
+            identical = False
             continue
         with open(f"{out_dir}/{label}/{case}.ops.json") as f:
             current = json.load(f)
@@ -269,6 +270,9 @@ def run_suite(cases: list[str], runs: int, label: str, out_dir: str, compare_dir
     with open(f"{out_dir}/{label}/summary.json", "w") as f:
         json.dump(summaries, f, indent=2, sort_keys=True)
 
+    if any(summary["num_ok_runs"] == 0 for summary in summaries):
+        print("[bench] incomplete runs: some cases had no successful run; not comparing")
+        return 3
     if compare_dir:
         return 0 if compare_labels(summaries, out_dir, label, compare_dir) else 2
     return 0
