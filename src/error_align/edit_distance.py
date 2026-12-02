@@ -60,11 +60,8 @@ def compute_distance_matrix(
         dtype (type): The type to store scores (int, float, etc.).
 
     Returns:
-        list[list]: The score matrix if backtrace is False, otherwise the backtrace matrix.
-
-    NOTE: The score matrix is only returned when backtrace is False. When a
-        backtrace is requested, only the backtrace matrix is returned; callers
-        that need both must call this function twice.
+        list[list]: The score matrix when backtrace is False.
+        tuple[list[list], list[list]]: (score_matrix, backtrace_matrix) when backtrace is True.
 
     """
     hyp_dim, ref_dim = len(hyp) + 1, len(ref) + 1
