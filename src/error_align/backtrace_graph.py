@@ -1,5 +1,6 @@
 import random
 from collections import Counter
+from typing import Any
 
 from error_align.utils import END_DELIMITER, OP_TYPE_COMBO_MAP, START_DELIMITER, OpType
 
@@ -44,8 +45,15 @@ class Node:
 class BacktraceGraph:
     """Backtrace alignment graph."""
 
-    def __init__(self, backtrace_matrix: list[list[int]]) -> None:
-        """Create a graph from the backtrace matrix."""
+    def __init__(self, backtrace_matrix: Any) -> None:
+        """Create a graph from the backtrace matrix.
+
+        Args:
+            backtrace_matrix (Any): Row-major backtrace matrix. A list of lists
+                of ints (pure-Python fallback) or a C++-resident BacktraceMatrix
+                with the same nested `matrix[i][j]` indexing.
+
+        """
         self.hyp_dim = len(backtrace_matrix)
         self.ref_dim = len(backtrace_matrix[0])
         self.hyp_max_idx = self.hyp_dim - 1

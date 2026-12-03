@@ -63,6 +63,8 @@ class OptimalWordAlign:
         self.end_index = (self._hyp_max_idx, self._ref_max_idx)
 
         # Extract backtrace graph.
+        # NOTE: The generic helper returns (score, backtrace) when backtrace=True;
+        # only the named wrappers return the backtrace alone.
         _, B = compute_distance_matrix(
             self._ref,
             self._hyp,
